@@ -11,7 +11,7 @@ import AppKit
     init(_ a: App) {
         app = a; super.init(); win.title = "让 AI 看专辑配歌词"; win.isReleasedWhenClosed = false; win.delegate = self
         func note(_ s: String) -> NSTextField { let t = NSTextField(wrappingLabelWithString: s); t.textColor = .secondaryLabelColor; t.font = .systemFont(ofSize: 12); return t }
-        for x in makers { who.addItem(withTitle: x.name) }; key.placeholderString = "API Key，贴在这里"; addr.placeholderString = "https://…/v1，兼容 OpenAI 格式的地址"; model.completes = true; paste.placeholderString = "AI 回答完，整段复制，粘到这里"; paste.delegate = self; paste.usesSingleLineMode = true; paste.cell?.isScrollable = true
+        for x in makers { who.addItem(withTitle: x.name) }; key.placeholderString = "API Key，贴在这里"; key.usesSingleLineMode = true; key.cell?.wraps = false; key.cell?.isScrollable = true; addr.placeholderString = "https://…/v1，兼容 OpenAI 格式的地址"; model.completes = true; paste.placeholderString = "AI 回答完，整段复制，粘到这里"; paste.delegate = self; paste.usesSingleLineMode = true; paste.cell?.isScrollable = true
         func row(_ t: String, _ v: [NSView], _ w: CGFloat = 44) -> NSStackView { let l = NSTextField(labelWithString: t); l.alignment = .right; l.widthAnchor.constraint(equalToConstant: w).isActive = true; let s = NSStackView(views: [l] + v); s.spacing = 8; v[0].setContentHuggingPriority(.init(1), for: .horizontal); return s }
         func step(_ n: String, _ b: NSView, _ t: String) -> NSStackView { let l = NSTextField(labelWithString: t); l.setContentHuggingPriority(.init(1), for: .horizontal); let s = NSStackView(views: [NSTextField(labelWithString: n), b, l]); s.spacing = 8; return s }
         addrRow = row("地址", [addr]); gptRow = row("模型", [gptModel, usage, outGPT]); spin.style = .spinning; spin.controlSize = .small; spin.isDisplayedWhenStopped = false; say.font = .systemFont(ofSize: 12); say.isSelectable = true; go.keyEquivalent = "\r"
@@ -74,7 +74,12 @@ import AppKit
     @objc func open() { if let u = URL(string: m.page) { NSWorkspace.shared.open(u) } }
     @objc func cut() { if let l = app.link { Keys.set(l.id, nil) }; drop(); pick(); tell("断开了，钥匙也删了，配过的专辑还留着") }
     @objc func tryIt() {
-        var k = key.stringValue.trimmingCharacters(in: .whitespacesAndNewlines); if k.isEmpty, let l = app.link, l.id == m.id { k = l.key }
+        var k = key.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 存过的钥匙只发给原来那个地址；自己填地址的，换了地址就要重新贴，本机的模型可以不要钥匙
+        if k.isEmpty, let l = app.link, l.id == m.id {
+            let to = Link(id: m.id, key: "", model: "", url: m.id == "other" ? addr.stringValue : "").end
+            if m.id != "other" || (to != nil && to == l.end) { k = l.key } else if let h = to?.host, !["localhost", "127.0.0.1"].contains(h) { tell("换了地址，要重新贴这个地址的钥匙", true); return }
+        }
         guard !k.isEmpty || m.id == "other" else { tell("先贴钥匙", true); return }; let l = Link(id: m.id, key: k, model: model.stringValue.trimmingCharacters(in: .whitespaces), url: m.id == "other" ? addr.stringValue : "")
         guard l.end != nil else { tell("地址不对，要 https 开头，或者是本机的 http://localhost", true); return }; if m.id == "other", l.model.isEmpty { tell("写一下用哪个模型", true); return }
         go.isEnabled = false; spinning(true); tell("正在让 AI 看一张专辑，一般要十几秒"); Task {

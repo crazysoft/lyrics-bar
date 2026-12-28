@@ -31,6 +31,9 @@ extension App {
             w.addr.stringValue = arg("--flow")! + "/nomodel"; w.key.stringValue = "test-key"; w.model.stringValue = "m1"; w.tryIt(); while !w.go.isEnabled { try? await Task.sleep(nanoseconds: 100_000_000) }; print("模型名错:", w.say.stringValue, w.model.objectValues, "存了吗", D.string(forKey: "ai") ?? "没存")
             w.addr.stringValue = arg("--flow")! + "/ok"; w.key.stringValue = " test-key\n"; w.model.stringValue = "m1"; w.tryIt(); while !w.go.isEnabled { try? await Task.sleep(nanoseconds: 100_000_000) }; let l = Link.saved(); print("试通了:", w.say.stringValue.replacingOccurrences(of: "\n", with: " / "), "| 读回来", l?.id ?? "-", l?.key ?? "-", l?.model ?? "-", "| 这张已经换上", look, "| 钥匙框清空", w.key.stringValue.isEmpty)
             AI.keep(s, ["font": "didot", "fill": ["#ffffff"]], save: true); let back = try? JSONSerialization.jsonObject(with: Data(contentsOf: AI.file)) as? [String: Any]; print("存档:", back?.keys.sorted() ?? [], "权限窗口高", Int(w.win.frame.height))
+            w.addr.stringValue = "https://example.com/v1"; w.key.stringValue = ""; w.tryIt(); print("换成外网地址没贴钥匙:", w.say.stringValue, "| 发出去了吗", !w.go.isEnabled)
+            w.addr.stringValue = arg("--flow")! + "/fence"; w.key.stringValue = ""; w.model.stringValue = "m1"; w.tryIt(); while !w.go.isEnabled { try? await Task.sleep(nanoseconds: 100_000_000) }; print("换成本机地址没贴钥匙:", w.say.stringValue.components(separatedBy: "\n")[0])
+            w.addr.stringValue = arg("--flow")! + "/ok"; w.key.stringValue = "test-key"; w.tryIt(); while !w.go.isEnabled { try? await Task.sleep(nanoseconds: 100_000_000) }; w.key.stringValue = ""; w.tryIt(); while !w.go.isEnabled { try? await Task.sleep(nanoseconds: 100_000_000) }; print("地址没变没贴钥匙:", w.say.stringValue.components(separatedBy: "\n")[0]); w.key.stringValue = String(repeating: "k", count: 200); print("长钥匙单行", w.key.usesSingleLineMode, w.key.cell?.wraps ?? true, Int(w.key.frame.height)); w.key.stringValue = ""
             w.cut(); print("断开:", w.say.stringValue, Link.saved() == nil, Keys.get("other") ?? "钥匙没了")
         }
         fflush(stdout); NSApp.terminate(nil)
@@ -64,5 +67,13 @@ extension App {
         await h.back("好的：\n```json\n" + one + "\n```\n喜欢吗"); print("贴对了:", h.say.stringValue.replacingOccurrences(of: "\n", with: " / "), "| 存到了", AI.kept.keys.sorted(), "| 没动现在这首", look, "| 框清空", h.paste.stringValue.isEmpty)
         song = s; h.fresh(); await h.back(one.replacingOccurrences(of: "\"", with: "”")); print("弯引号:", h.say.stringValue.replacingOccurrences(of: "\n", with: " / "), "|", look); menuNeedsUpdate(item.menu!); print("菜单", item.menu!.items.prefix(7).map { $0.title }); reset()
         for x in ["chatgpt"] { Keys.set(x, nil) }
+    }
+}
+extension App {
+    // 开机水印：出来、停住、消失，放歌词的时候也看一眼
+    func markTest() async {
+        await showDemo(); await js("clock", 9, true, 0); await js("mark"); let see = "(()=>{const w=document.getElementById('w');return w?getComputedStyle(w).opacity:'没有了'})()"
+        for (n, t) in [0.3, 2.7, 1.5, 2.0].enumerated() { try? await Task.sleep(nanoseconds: UInt64(t * 1_000_000_000)); print("第 \(n) 次看", (try? await web.evaluateJavaScript(see)) ?? "-"); await snap("水印\(n)") }
+        await js("song", ""); await js("song", try! String(contentsOf: Bundle.main.url(forResource: "demo", withExtension: "lrc")!, encoding: .utf8)); await js("layout", "top"); print("换歌、换排法以后", (try? await web.evaluateJavaScript(see)) ?? "-"); fflush(stdout); NSApp.terminate(nil)
     }
 }

@@ -137,10 +137,11 @@ func dress(_ s: Song, _ art: String?) async {
             menuNeedsUpdate(item.menu!); print("装完入口消失", !item.menu!.items.contains { $0.action == #selector(getFont) }); try? await Task.sleep(nanoseconds: 1_000_000_000); await snap("装上"); fflush(stdout); NSApp.terminate(nil); return
         }
         #if TEST
+        if test != nil, CommandLine.arguments.contains("--mark") { await markTest(); return }
         if test != nil, CommandLine.arguments.contains("--aitest") { await aitest(); return }
         #endif
         if test != nil { await selftest(); return }
-        await poll(); if song.id.isEmpty, log == nil { await showDemo() }
+        await js("mark"); await poll(); if song.id.isEmpty, log == nil { await showDemo() }
         // 自测用：--play 歌1,歌2 每首放 20 秒，放完暂停
         if let i = CommandLine.arguments.firstIndex(of: "--play") { Task { @MainActor in
             for (n, id) in CommandLine.arguments[i + 1].split(separator: ",").enumerated() {

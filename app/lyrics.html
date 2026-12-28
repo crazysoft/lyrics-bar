@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><style>
 @font-face{font-family:Pacifico;src:url(Pacifico-Regular.ttf),url(fonts/Pacifico-Regular.ttf)}@font-face{font-family:"Titan One";src:url(TitanOne-Regular.ttf),url(fonts/TitanOne-Regular.ttf)}
-html,body{margin:0;height:100%;background:transparent;overflow:hidden;-webkit-user-select:none;cursor:default}#s,#c,.l{position:absolute;inset:0}.p{position:absolute;will-change:transform}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;-webkit-user-select:none;cursor:default}#s,#c,.l{position:absolute;inset:0}.p{position:absolute;will-change:transform}#w{position:absolute;right:22px;bottom:12px;font:500 13px "PingFang SC";color:#fff;text-shadow:0 0 4px rgba(0,0,0,.6);opacity:0;transition:opacity .9s;pointer-events:none}
 </style><body><div id="c"></div><div id="s"></div><script src="paper.js"></script><script>
 // 悬浮歌词第 5 版：用专辑自己的艺术字，横向铺满、尽量一行；样子跟着歌所属的专辑走；整句一起出来，左边或上面放歌手头像和歌名；画面由 render(秒) 决定
 const {hash,cv,DP,M,N,show}=PAPER,CN=/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/,cl=x=>Math.max(0,Math.min(1,x)),TAU=Math.PI*2
@@ -192,7 +192,9 @@ let next=null,gap=0,tick=0,last=-1;function render(t){let k=-1;for(let i=0;i<S.l
  last=f}
 const wipe=()=>{for(const i in cache)cache[i].d.remove();cache={};next=null;box.textContent='';cardEl=null;cb.textContent='';last=-1;S.lines=chop(S.raw);if(!live&&S.card)render(now())}
 function parse(l){return l.split('\n').flatMap(x=>{const m=[...x.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)],t=x.replace(/\[[^\]]*\]/g,'').replace(/<[^>]*>/g,'').trim();return m.map(a=>({t:+a[1]*60+ +a[2],text:t}))}).sort((a,b)=>a.t-b.t)}
-window.api={grip:()=>{const W=innerWidth,H=innerHeight;return !S.card||S.lay=='none'?null:S.lay=='top'?[0,0,H*.36,H*.36]:[0,0,CW(W,H),H]},song:l=>{S.raw=parse(l);wipe()},font:f=>{S.wait=null;if(THEMES[f]){S.font=f;wipe()}},size:n=>{S.size=n;wipe()},fonts:()=>Object.keys(THEMES).filter(k=>k!='跟着封面'&&k!='AI 配的'),family:n=>{S.fam=n;wipe()},layout:m=>{S.lay=m;wipe()},render,pos:s=>clk.p+(clk.on?((s||Date.now())-clk.t)/1000:0),gap:()=>{const g=gap;gap=0;return g},bench:l=>{S.raw=[{t:0,text:l},{t:9,text:''}];wipe();const a=performance.now();build(0);const r=performance.now()-a;wipe();return r},count:()=>S.lines.length,
+// 开机水印：打开软件时淡淡地出现一次，几秒后拿掉
+const mark=()=>{const w=document.createElement('div');w.id='w';w.textContent='小红书 @盖比Gabe';document.body.append(w);setTimeout(()=>w.style.opacity=.62,60);setTimeout(()=>w.style.opacity=0,4600);setTimeout(()=>w.remove(),5800)}
+window.api={mark,grip:()=>{const W=innerWidth,H=innerHeight;return !S.card||S.lay=='none'?null:S.lay=='top'?[0,0,H*.36,H*.36]:[0,0,CW(W,H),H]},song:l=>{S.raw=parse(l);wipe()},font:f=>{S.wait=null;if(THEMES[f]){S.font=f;wipe()}},size:n=>{S.size=n;wipe()},fonts:()=>Object.keys(THEMES).filter(k=>k!='跟着封面'&&k!='AI 配的'),family:n=>{S.fam=n;wipe()},layout:m=>{S.lay=m;wipe()},render,pos:s=>clk.p+(clk.on?((s||Date.now())-clk.t)/1000:0),gap:()=>{const g=gap;gap=0;return g},bench:l=>{S.raw=[{t:0,text:l},{t:9,text:''}];wipe();const a=performance.now();build(0);const r=performance.now()-a;wipe();return r},count:()=>S.lines.length,
  // 跟着专辑走：先看是不是单独做过的专辑（专辑名对得上，或者是里面的歌先发的单曲），不是就从封面配
  skin:async(artist,album,title,cover,fk)=>{S.wait=null;const n=s=>s.toLowerCase().replace(/’/g,"'").replace(/\s*[(\[].*$|\s+(feat\.?|featuring|with)\s.*$|\s+-\s.*$/g,'').trim(),k=Object.keys(THEMES).find(k=>{const F=THEMES[k];return F.who&&F.who.test(artist)&&(F.alb.test(album)||F.trk.some(x=>n(x)==n(title)))});if(k){S.font=k;wipe();return k}
   if(!cover)return'';const i=new Image();i.src=cover;try{await i.decode();THEMES['跟着封面']=fromCover(i,album||title,fk)}catch(e){return''}S.font='跟着封面';wipe();return'跟着封面'},

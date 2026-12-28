@@ -15,7 +15,7 @@ extension App {
         }
         if arg("--out") != nil {
             // 设置窗口画成图，不弹出来
-            for (n, i) in [("刚打开", 0), ("智谱", 4), ("自己填", 7)] { let w = Setup(self); w.who.selectItem(at: i); w.pick(); if i == 4 { w.tell("模型名「glm」用不了，换一个，点「模型」右边的箭头能看到你能用的", true) }; w.win.layoutIfNeeded(); let v = w.win.contentView!; v.wantsLayer = true; v.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor; let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r); try! r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: test! + "/窗口_\(n).png")) }
+            for (n, i) in [("会员", -1), ("会员连上了", -2), ("粘贴", -3), ("钥匙", 0), ("智谱", 4), ("自己填", 7)] { if i == -2 { Member.pass = Pass(client: "c", id: "", access: "a", refresh: "r", sub: "s", email: "name@example.com", until: Date().addingTimeInterval(9999)); link = Link(id: "chatgpt", key: "", model: "gpt-6.2-sol", url: "") }; let w = Setup(self); w.tabs.selectedSegment = i >= 0 ? 2 : i == -3 ? 1 : 0; w.turn(); if i == -2 { link = nil; Member.pass = nil }; w.who.selectItem(at: max(0, i)); w.pick(); if i == -3 { w.takeArt() }; if i == 4 { w.tell("模型名「glm」用不了，换一个，点「模型」右边的箭头能看到你能用的", true) }; w.win.layoutIfNeeded(); let v = w.win.contentView!; v.wantsLayer = true; v.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor; let r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r); try! r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: test! + "/窗口_\(n).png")) }
             // 钥匙存、读、删
             print("钥匙", Keys.set("self-check", "abc 123"), Keys.get("self-check") ?? "读不到", Keys.set("self-check", nil), Keys.get("self-check") ?? "删掉了")
             // 右上角菜单
@@ -24,14 +24,45 @@ extension App {
             await js("skin", "a", "b", "c", art0!, ""); await js("clock", 3.2, true); try? await Task.sleep(nanoseconds: 900_000_000); await wear(L[0]["look"] as! [String: Any], true); await js("gap"); var log: [String] = []
             for _ in 0..<14 { let t = await js("pos", 0) as? Double ?? 0, f = await js("which") as? String ?? "?"; log.append(String(format: "%.1f秒 %@", t, f)); try? await Task.sleep(nanoseconds: 200_000_000) }; print("中途换", log, "最长一帧", Int(await js("gap") as? Double ?? 0), "毫秒"); await js("clock", 0, false)
         }
+        if let base = arg("--gpt") { await gpt(base) }
         if arg("--flow") != nil {
             // 走一遍：贴钥匙 → 试一下 → 存好 → 重新读出来 → 断开
-            let s = song; AI.kept = [:]; let w = Setup(self); w.who.selectItem(at: 7); w.pick(); w.tryIt(); print("什么都不填:", w.say.stringValue); w.addr.stringValue = "http://example.com/v1"; w.key.stringValue = "k"; w.tryIt(); print("http 外网:", w.say.stringValue)
+            let s = song; AI.kept = [:]; let w = Setup(self); w.tabs.selectedSegment = 2; w.turn(); w.who.selectItem(at: 7); w.pick(); w.tryIt(); print("什么都不填:", w.say.stringValue); w.addr.stringValue = "http://example.com/v1"; w.key.stringValue = "k"; w.tryIt(); print("http 外网:", w.say.stringValue)
             w.addr.stringValue = arg("--flow")! + "/nomodel"; w.key.stringValue = "test-key"; w.model.stringValue = "m1"; w.tryIt(); while !w.go.isEnabled { try? await Task.sleep(nanoseconds: 100_000_000) }; print("模型名错:", w.say.stringValue, w.model.objectValues, "存了吗", D.string(forKey: "ai") ?? "没存")
             w.addr.stringValue = arg("--flow")! + "/ok"; w.key.stringValue = " test-key\n"; w.model.stringValue = "m1"; w.tryIt(); while !w.go.isEnabled { try? await Task.sleep(nanoseconds: 100_000_000) }; let l = Link.saved(); print("试通了:", w.say.stringValue.replacingOccurrences(of: "\n", with: " / "), "| 读回来", l?.id ?? "-", l?.key ?? "-", l?.model ?? "-", "| 这张已经换上", look, "| 钥匙框清空", w.key.stringValue.isEmpty)
             AI.keep(s, ["font": "didot", "fill": ["#ffffff"]], save: true); let back = try? JSONSerialization.jsonObject(with: Data(contentsOf: AI.file)) as? [String: Any]; print("存档:", back?.keys.sorted() ?? [], "权限窗口高", Int(w.win.frame.height))
             w.cut(); print("断开:", w.say.stringValue, Link.saved() == nil, Keys.get("other") ?? "钥匙没了")
         }
         fflush(stdout); NSApp.terminate(nil)
+    }
+}
+extension App {
+    // ChatGPT 会员这条路，对着假服务器走一遍；「浏览器」用一次普通的网页请求代替
+    func gpt(_ base: String) async {
+        let s = song; AI.kept = [:]; Member.show = { u in URLSession.shared.dataTask(with: u) { d, _, _ in print("   网页上写:", String(decoding: d ?? Data(), as: UTF8.self).components(separatedBy: "\">").last ?? "") }.resume() }
+        func way(_ c: String) { Member.root = base + "/" + c; Member.api = base + "/" + c + "/v1" }
+        func reset() { Member.forget(); _ = Member.keep(nil); link = nil; halt = false; look = "跟着封面"; AI.kept = [:] }
+        for c in ["ok", "denied", "stray", "noscope", "badsig", "nonce", "aud", "expired", "token500", "swap"] {
+            reset(); way(c); let w = Setup(self); w.tabs.selectedSegment = 0; w.turn(); await w.gpt()
+            print("登录", c, "|", w.say.stringValue.replacingOccurrences(of: "\n", with: " / "), "| 连上", link?.id ?? "没有", link?.model ?? "", "| 存了通行证", Keys.get("chatgpt") != nil, "| 样子", look, "| 能选", w.gptModel.itemTitles)
+        }
+        reset(); way("ok"); let w = Setup(self); w.tabs.selectedSegment = 0; w.turn(); await w.gpt(); let first = D.string(forKey: "gptClient") ?? ""
+        // 重开软件能不能读回来
+        Member.pass = Keys.get("chatgpt").flatMap { try? JSONDecoder().decode(Pass.self, from: Data($0.utf8)) }; print("重开软件:", Link.saved()?.id ?? "没读回来", Link.saved()?.model ?? "")
+        for c in ["ok", "limit", "limit200", "free", "e401", "e403", "badmodel", "cut", "always503", "junk"] { way(c); halt = false; do { let o = try await AI.look(link!, s, Data(base64Encoded: String(art0!.dropFirst(23)))!, faces, drawn); print("配", c, "| 成", o["font"] ?? "") } catch { let e = error as? AIError; print("配", c, "| 没成:", e?.say ?? "\(error)", "| 停下等改", e?.stop ?? false) } }
+        // 快到期时同时来三个，只该续一次
+        way("ok"); Member.pass?.until = Date(); async let a = try? Member.token(), b = try? Member.token(), d = try? Member.token(); print("续期:", await [a ?? "-", b ?? "-", d ?? "-"], "新的续期码", Member.pass?.refresh ?? "-")
+        way("always503"); Member.pass?.until = Date(); do { _ = try await Member.token(); print("续期 503 居然成了") } catch { print("续期时断网:", (error as? AIError)?.say ?? "", "| 通行证还在", Member.pass != nil) }
+        way("dead"); Member.pass?.until = Date(); do { _ = try await Member.token(); print("续期 dead 居然成了") } catch { print("续期码失效:", (error as? AIError)?.say ?? "", "| 通行证还在", Member.pass != nil, "| 登记号还在", D.string(forKey: "gptClient") == first) }
+        // 再登一次要用原来那个登记号；换了账号要说清楚
+        way("ok"); await w.gpt(); print("再登一次:", w.say.stringValue.components(separatedBy: "\n")[0], "| 登记号没变", D.string(forKey: "gptClient") == first); w.logoutGPT(); try? await Task.sleep(nanoseconds: 600_000_000); print("退出:", w.say.stringValue, "| 通行证", Keys.get("chatgpt") ?? "没了", "| 连着", link?.id ?? "没连")
+        way("other"); await w.gpt(); print("换个账号:", w.say.stringValue, "| 连着", link?.id ?? "没连"); way("ok"); await w.gpt(); print("再点一次:", w.say.stringValue.components(separatedBy: "\n")[0])
+        // 复制粘贴
+        reset(); await dress(s, art0); let h = Setup(self), pb = NSPasteboard.general, had = pb.string(forType: .string); h.tabs.selectedSegment = 1; h.turn(); print("粘贴页:", h.album.stringValue, "能点", h.copyArt.isEnabled)
+        h.takeArt(); print("封面在剪贴板里", NSImage(pasteboard: pb)?.size ?? .zero); song = Song(id: "x2", name: "另一首", artist: "另一个人", album: "另一张"); h.fresh(); print("中途换歌:", h.album.stringValue); h.takeAsk(); let q = pb.string(forType: .string) ?? ""; print("问题", q.count, "字，问的还是原来那张", q.contains(s.album) && !q.contains("另一张")); pb.clearContents(); if let had { pb.setString(had, forType: .string) }
+        await h.back(q); print("贴成问题:", h.say.stringValue); await h.back("我看不到图片哦"); print("贴了闲聊:", h.say.stringValue); await h.back("   "); let one = String(decoding: try! JSONSerialization.data(withJSONObject: ["font": "didot", "fill": ["#ffffff"], "why": "照封面的白字"]), as: UTF8.self)
+        await h.back("好的：\n```json\n" + one + "\n```\n喜欢吗"); print("贴对了:", h.say.stringValue.replacingOccurrences(of: "\n", with: " / "), "| 存到了", AI.kept.keys.sorted(), "| 没动现在这首", look, "| 框清空", h.paste.stringValue.isEmpty)
+        song = s; h.fresh(); await h.back(one.replacingOccurrences(of: "\"", with: "”")); print("弯引号:", h.say.stringValue.replacingOccurrences(of: "\n", with: " / "), "|", look); menuNeedsUpdate(item.menu!); print("菜单", item.menu!.items.prefix(7).map { $0.title }); reset()
+        for x in ["chatgpt"] { Keys.set(x, nil) }
     }
 }

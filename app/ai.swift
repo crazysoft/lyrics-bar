@@ -13,11 +13,16 @@ let makers: [Maker] = [
     Maker(id: "doubao", name: "豆包（火山方舟）", base: "https://ark.cn-beijing.volces.com/api/v3/chat/completions", model: "doubao-seed-2-1-lite-260915", page: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"),
     Maker(id: "other", name: "其他（自己填地址）", base: "", model: "", page: ""),
 ]
+let member = Maker(id: "chatgpt", name: "ChatGPT 会员", base: "", model: "", page: "")      // 不用钥匙，见 chatgpt.swift
 struct AIError: Error { let say: String; var stop = false }   // stop：钥匙、模型这类问题，换歌也不会好，先停下等用户改
 
 // —— 钥匙串
 enum Keys {
+    #if TEST
+    static let service = "studio.antibes.lyrics-bar.test"
+    #else
     static let service = "studio.antibes.lyrics-bar.ai"
+    #endif
     static func q(_ id: String) -> [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: id] }
     static func get(_ id: String) -> String? { var o: AnyObject?; var a = q(id); a[kSecReturnData] = true; guard SecItemCopyMatching(a as CFDictionary, &o) == errSecSuccess, let d = o as? Data else { return nil }; return String(data: d, encoding: .utf8) }
     @discardableResult static func set(_ id: String, _ v: String?) -> Bool { SecItemDelete(q(id) as CFDictionary); guard let v, !v.isEmpty else { return true }; var a = q(id); a[kSecValueData] = Data(v.utf8); return SecItemAdd(a as CFDictionary, nil) == errSecSuccess }
@@ -26,9 +31,11 @@ enum Keys {
 final class NoHop: NSObject, URLSessionTaskDelegate { func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) } }
 
 struct Link { var id, key, model, url: String      // 用户连的那一家
-    var maker: Maker { makers.first { $0.id == id } ?? makers.last! }
+    var maker: Maker { id == member.id ? member : makers.first { $0.id == id } ?? makers.last! }
     static func saved() -> Link? {
-        guard let id = D.string(forKey: "ai"), let k = Keys.get(id) else { return nil }
+        guard let id = D.string(forKey: "ai") else { return nil }
+        if id == member.id { return MainActor.assumeIsolated { Member.pass } == nil ? nil : Link(id: id, key: "", model: D.string(forKey: "aiModel") ?? "", url: "") }
+        guard let k = Keys.get(id) else { return nil }
         return Link(id: id, key: k, model: D.string(forKey: "aiModel") ?? "", url: D.string(forKey: "aiURL") ?? "")
     }
     // 自己填的地址：要么 https，要么就在这台电脑上（比如 Ollama）
@@ -67,7 +74,7 @@ enum AI {
     static func schema(_ f: [(String, Any, String)]) -> [String: Any] {
         ["type": "object", "additionalProperties": false, "required": f.map { $0.0 }, "properties": Dictionary(uniqueKeysWithValues: f.map { k, t, d in var t = t as! [String: Any]; t["description"] = d; return (k, t) })]
     }
-    static func prompt(_ s: Song, _ faces: [[String]], _ f: [(String, Any, String)]) -> String {
+    static func prompt(_ s: Song, _ faces: [[String]], _ f: [(String, Any, String)], chat: Bool = false) -> String {   // chat：用户自己贴进聊天框的，答案放代码块里好复制
         let about = String(data: try! JSONSerialization.data(withJSONObject: ["歌手": s.artist, "专辑": s.album, "正在放的歌": s.name], options: [.sortedKeys]), encoding: .utf8)!
         let rows = f.map { k, t, d in let v = (t as! [String: Any])["enum"] as? [String]; return "- \(k)：\(d)" + (v != nil && k != "font" ? "，可选 " + v!.joined(separator: " / ") : "") }.joined(separator: "\n")
         return """
@@ -85,7 +92,7 @@ enum AI {
         字体表：
         \(faces.map { "- \($0[0])：\($0[1])" }.joined(separator: "\n"))
 
-        只回一个 JSON 对象，不要写别的字，也不要用代码块包起来。每一项都要有：
+        \(chat ? "只回一个 JSON 对象，放在一个代码块里，前后不要写别的字，也不要画图。每一项都要有：" : "只回一个 JSON 对象，不要写别的字，也不要用代码块包起来。每一项都要有：")
         \(rows)
         """
     }
@@ -94,7 +101,18 @@ enum AI {
         guard let x = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         x.interpolationQuality = .high; x.draw(c, in: CGRect(x: 0, y: 0, width: w, height: h)); return x.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .jpeg, properties: [.compressionFactor: 0.88]) }
     }
+    static func question(_ s: Song, _ faces: [[String]], _ drawn: [String], chat: Bool = false) -> String { prompt(s, faces, form(faces.map { $0[0] }, drawn + icons.keys.sorted()), chat: chat) }
+    // 从 AI 的回答里把那张表挑出来，前后多写了字、包了代码块都行
+    static func read(_ t: String) -> [String: Any]? {
+        var t = t; if let r = t.range(of: "</think>") { t = String(t[r.upperBound...]) }
+        guard let a = t.firstIndex(of: "{"), let z = t.lastIndex(of: "}"), a < z else { return nil }; let j = String(t[a...z])
+        for x in [j, j.replacingOccurrences(of: "[“”]", with: "\"", options: .regularExpression)] { if let k = try? JSONSerialization.jsonObject(with: Data(x.utf8)) as? [String: Any], k["font"] is String, k["fill"] != nil { return k } }; return nil
+    }
     static func look(_ l: Link, _ s: Song, _ art: Data, _ faces: [[String]], _ drawn: [String]) async throws -> [String: Any] {
+        if l.id == member.id {
+            guard let img = small(art) else { throw AIError(say: "这张专辑没拿到封面") }
+            for _ in 0..<2 { if let o = read(try await Member.ask(question(s, faces, drawn), img.base64EncodedString(), l.model)) { return o } }; throw AIError(say: "AI 回的内容看不懂，换个模型试试")
+        }
         guard let u = l.end else { throw AIError(say: "地址不对，要 https 开头", stop: true) }; guard let img = small(art) else { throw AIError(say: "这张专辑没拿到封面") }
         let marks = drawn + icons.keys.sorted(), f = form(faces.map { $0[0] }, marks), ask = prompt(s, faces, f), claude = l.id == "claude", model = l.model.isEmpty ? l.maker.model : l.model, b64 = img.base64EncodedString()
         func body(_ plain: Bool) -> [String: Any] {
@@ -130,8 +148,7 @@ enum AI {
                 let stop = o?["stop_reason"] as? String; if stop == "refusal" { throw AIError(say: "AI 不肯配这张") }; if stop != "end_turn" { continue }
                 t = (o?["content"] as? [[String: Any]])?.last { $0["type"] as? String == "text" }?["text"] as? String ?? ""
             } else { let c = ((o?["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"]; t = c as? String ?? (c as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined() ?? "" }
-            if let r = t.range(of: "</think>") { t = String(t[r.upperBound...]) }
-            if let a = t.firstIndex(of: "{"), let z = t.lastIndex(of: "}"), a < z, let k = try? JSONSerialization.jsonObject(with: Data(t[a...z].utf8)) as? [String: Any], k["font"] is String, k["fill"] != nil { return k }
+            if let k = read(t) { return k }
         }
         throw AIError(say: "AI 回的内容看不懂，换个模型试试")
     }

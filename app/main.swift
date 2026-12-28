@@ -120,9 +120,11 @@ func dress(_ s: Song, _ art: String?) async {
     func tryLink(_ l: Link) async throws -> [String: Any] {
         let s = song, now = !s.id.isEmpty && art0 != nil, sample = NSApp.applicationIconImage.tiffRepresentation ?? Data()
         let o = try await AI.look(l, now ? s : Song(id: "试", name: "示例歌曲", artist: "示例歌手", album: "桌面歌词条"), now ? Data(base64Encoded: String(art0!.dropFirst(23))) ?? sample : sample, faces, drawn)
-        if now { AI.keep(s, o, save: test == nil); if song == s, auto, await js("skin", s.artist, s.album, s.name, "", "") as? String == "" { await wear(o, false) } }; return o
+        if now { await put(s, o) }; return o
     }
+    func put(_ s: Song, _ o: [String: Any]) async { AI.keep(s, o, save: test == nil); if AI.tag(song) == AI.tag(s), auto, await js("skin", s.artist, s.album, s.name, "", "") as? String == "" { await wear(o, false) } }
     @objc func openAI() { if setup == nil { setup = Setup(self) }; setup!.show() }
+    @objc func byHand() { if setup == nil { setup = Setup(self) }; setup!.show(1) }
     @objc func redo() { ask(song, art0, again: true) }
     func webView(_ v: WKWebView, didFinish n: WKNavigation!) { Task {
         fonts = await js("fonts") as? [String] ?? []; faces = await js("faces") as? [[String]] ?? []; drawn = await js("drawn") as? [String] ?? []; ready = true; if test == nil { link = Link.saved() }
@@ -169,7 +171,7 @@ func dress(_ s: Song, _ art: String?) async {
         if s != song {
             song = s; status = "\(s.name) · 找歌词中"; await js("song", ""); await js("clock", pos, on, stamp)
             async let lx = App.lyrics(s), ax = App.art(s, cover[s.id]), fx = App.face(s), gx = App.genres(s); var (l, art, img) = await (lx, ax, fx); let gs = await gx; guard song == s else { return }; genre = gs; if img == nil { img = art }
-            art0 = art; await dress(s, art); await js("card", s.name, s.artist, img ?? ""); await placeGrip()
+            art0 = art; await dress(s, art); setup?.fresh(); await js("card", s.name, s.artist, img ?? ""); await placeGrip()
             status = "\(s.name) · \(s.artist)" + (l == nil ? "（歌词库里没有）" : ""); await js("song", l ?? ""); playing = on; if look == App.ownAlbum { Task { offerFont() } }; note("换歌：\(s.name) / \(s.artist)，样子 \(look)，头像 \(img == nil ? "没有" : "有")，歌词 \(await js("count") ?? 0) 行")
         }
         let now = (await js("pos", stamp) as? Double ?? 0), gap = log == nil ? 0 : (await js("gap") as? Double ?? 0)
@@ -228,7 +230,7 @@ func dress(_ s: Song, _ art: String?) async {
         add("样子跟着专辑走", #selector(autoTap), auto)
         let k = NSMenu(), ki = NSMenuItem(title: "固定用一套", action: nil, keyEquivalent: ""); for f in fonts { add(f, #selector(setFont(_:)), !auto && f == font, f, to: k) }; k.addItem(.separator())
         add(own == nil ? "换成我电脑里的字体…" : "换成我电脑里的字体…（\(own!)）", #selector(openFonts), own != nil, to: k); if own != nil { add("换回自带的字体", #selector(clearFont), to: k) }; ki.submenu = k; ki.state = auto ? .off : .on; m.addItem(ki)
-        if let l = link { add("AI 看专辑来配（\(l.maker.name.components(separatedBy: "（")[0])）…", #selector(openAI), true); if auto, !song.id.isEmpty, look == "AI 配的" || look == "跟着封面" { add("让 AI 重新配这张", #selector(redo)) } } else { add("连上我的 AI，让 AI 看专辑来配…", #selector(openAI)) }
+        if let l = link { add("AI 看专辑来配（\(l.maker.name.components(separatedBy: "（")[0])）…", #selector(openAI), true); if auto, !song.id.isEmpty, look == "AI 配的" || look == "跟着封面" { add("让 AI 重新配这张", #selector(redo)) } } else { add("连上我的 AI，每张专辑单独配…", #selector(openAI)); if auto, !song.id.isEmpty, look == "AI 配的" || look == "跟着封面" { add(look == "AI 配的" ? "这张重新拿给 AI 配…" : "把这张专辑拿给 AI 配…", #selector(byHand)) } }
         if !shipped.contains(App.own) { add("装上娅娅专辑的原版字…", #selector(getFont)) }
         m.addItem(.separator())
         let y = NSMenu(), yi = NSMenuItem(title: "歌手头像和歌名", action: nil, keyEquivalent: ""); for (t, v) in [("放左边", "left"), ("放上面", "top"), ("不放", "none")] { add(t, #selector(setLayout(_:)), layout == v, v, to: y) }; yi.submenu = y; m.addItem(yi)

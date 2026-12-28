@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 import Vision
-// 桌面歌词条：读 Spotify / 苹果音乐正在放的歌 → 去歌词库取带时间的歌词 → 画面交给 lyrics.html
+// 桌面歌词条：读 Spotify、苹果音乐、网易云、QQ 音乐这些正在放的歌 → 去歌词库取带时间的歌词 → 画面交给 lyrics.html
 let D = UserDefaults.standard
 struct Song: Equatable { var id = "", name = "", artist = "", album = ""; var length = 0.0 }
 final class Handle: NSView {            // 「挪位置」时盖在上面，负责拖动和拉大小
@@ -27,16 +27,19 @@ final class Grip: NSView {              // 盖在头像上的透明小把手：�
     override func mouseUp(with e: NSEvent) { NSCursor.pop(); moved() }
     override func menu(for e: NSEvent) -> NSMenu? { pop() }
 }
+@MainActor final class Later<T> { var value: T, done = false; init(_ v: T, _ f: @escaping @MainActor () async -> T) { value = v; Task { value = await f(); done = true } } }     // 先放着跑，到了再用
 @MainActor final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSMenuDelegate {
     let test = CommandLine.arguments.firstIndex(of: "--selftest").map { CommandLine.arguments[$0 + 1] }
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
     let web = WKWebView(frame: .zero), handle = Handle(), grip = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false), item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    var fonts: [String] = [], song = Song(), playing = false, busy = false, shots = 0, ready = false, cover: [String: String] = [:], look = "", demo = false, art0: String?, shift = 0.0, status = "还没在放歌"
+    var fonts: [String] = [], song = Song(), playing = false, busy = false, shots = 0, ready = false, cover: [String: String] = [:], look = "", demo = false, art0: String?, shift = 0.0, fails: [String: Int] = [:], status = "还没在放歌"
     // 用户自己的 AI：连的哪家、正在问哪几张、上次问是什么时候；halt 是钥匙或模型有问题，等用户改
     var link: Link?, setup: Setup?, asking: Set<String> = [], tried: [String: Date] = [:], halt = false, aiSay = "", faces: [[String]] = [], drawn: [String] = [], genre: [String] = []
     var font: String { get { D.string(forKey: "font") ?? "娅娅新专辑" } set { D.set(newValue, forKey: "font") } }
     var layout: String { get { D.string(forKey: "layout") ?? "left" } set { D.set(newValue, forKey: "layout") } }
     var auto: Bool { get { D.object(forKey: "auto") as? Bool ?? true } set { D.set(newValue, forKey: "auto") } }   // 样子跟着专辑走
+    let other = Other(); lazy var mate = Mate(self); var scripted = true
+    var owned: Bool { auto && look != "跟着封面" && look != "AI 配的" }     // 这张专辑软件里单独做过
     let log = CommandLine.arguments.firstIndex(of: "--log").map { CommandLine.arguments[$0 + 1] }
     func note(_ s: String) { guard let log else { return }; let h = FileHandle(forWritingAtPath: log) ?? { FileManager.default.createFile(atPath: log, contents: nil); return FileHandle(forWritingAtPath: log)! }(); h.seekToEndOfFile(); h.write((s + "\n").data(using: .utf8)!); try? h.close() }
     // 整条一起变淡，不是每张纸各自变淡，叠在一起的地方不会花
@@ -124,7 +127,7 @@ func dress(_ s: Song, _ art: String?) async {
     }
     func put(_ s: Song, _ o: [String: Any]) async { AI.keep(s, o, save: test == nil); if AI.tag(song) == AI.tag(s), auto, await js("skin", s.artist, s.album, s.name, "", "") as? String == "" { await wear(o, false) } }
     @objc func openAI() { if setup == nil { setup = Setup(self) }; setup!.show() }
-    @objc func byHand() { if setup == nil { setup = Setup(self) }; setup!.show(1) }
+    @objc func byHand() { if setup == nil { setup = Setup(self) }; setup!.show(2) }
     @objc func redo() { ask(song, art0, again: true) }
     func webView(_ v: WKWebView, didFinish n: WKNavigation!) { Task {
         fonts = await js("fonts") as? [String] ?? []; faces = await js("faces") as? [[String]] ?? []; drawn = await js("drawn") as? [String] ?? []; ready = true; if test == nil { link = Link.saved() }
@@ -137,6 +140,10 @@ func dress(_ s: Song, _ art: String?) async {
             menuNeedsUpdate(item.menu!); print("装完入口消失", !item.menu!.items.contains { $0.action == #selector(getFont) }); try? await Task.sleep(nanoseconds: 1_000_000_000); await snap("装上"); fflush(stdout); NSApp.terminate(nil); return
         }
         #if TEST
+        if test != nil, CommandLine.arguments.contains("--np") { await npTest(); return }
+        if test != nil, CommandLine.arguments.contains("--am") { await amTest(); return }
+        if test != nil, CommandLine.arguments.contains("--mate") { await mateTest(); return }
+        if test != nil, CommandLine.arguments.contains("--look") { await lookTest(); return }
         if test != nil, CommandLine.arguments.contains("--mark") { await markTest(); return }
         if test != nil, CommandLine.arguments.contains("--aitest") { await aitest(); return }
         #endif
@@ -157,27 +164,35 @@ func dress(_ s: Song, _ art: String?) async {
     static func script(_ b: String) -> NSAppleScript { let (n, id) = src[b]!; return NSAppleScript(source: "tell application \"\(n)\"\nset s to player state as text\nif s is \"stopped\" then return {s}\nreturn {s, player position, \(id), name of current track, artist of current track, album of current track, duration of current track\(n == "Spotify" ? ", artwork url of current track" : "")}\nend tell")! }
     lazy var scripts = Dictionary(uniqueKeysWithValues: App.src.keys.map { ($0, App.script($0)) })
     func poll() async {
-        guard ready, !busy else { return }; busy = true; defer { busy = false }; if waiting, await ship(App.own) { waiting = false }; var hit: (Song, Double, Bool)?
-        for b in ["com.spotify.client", "com.apple.Music"] where !NSRunningApplication.runningApplications(withBundleIdentifier: b).isEmpty {
+        guard ready, !busy else { return }; busy = true; defer { busy = false }; await mate.look(); if waiting, await ship(App.own) { waiting = false }; var hit: (Song, Double, Bool)?, when: Double?, loose = 0.3, denied = false; other.look()
+        for b in ["com.spotify.client", "com.apple.Music"] where scripted && !NSRunningApplication.runningApplications(withBundleIdentifier: b).isEmpty {
             var e: NSDictionary?; let r = scripts[b]!.executeAndReturnError(&e)
-            if let c = e?[NSAppleScript.errorNumber] as? Int { if c == -1743 { status = "没有权限读播放器，去系统设置 → 隐私与安全性 → 自动化里打开" }; continue }
+            // 没给权限，或者 macOS 26 早期版本放资料库以外的歌，直接问会读不到，改从系统的「正在播放」里看
+            if let c = e?[NSAppleScript.errorNumber] as? Int { if c == -1743 { denied = true }; fails[b, default: 0] += 1; if fails[b]! > 1 { other.also.insert(b) }; continue }
             guard r.numberOfItems >= 7, let id = r.atIndex(3)?.stringValue, !id.hasPrefix("spotify:ad") else { continue }   // 免费版的广告跳过
+            fails[b] = 0; other.also.remove(b); denied = false
             let len = r.atIndex(7)!.doubleValue, s = Song(id: id, name: r.atIndex(4)?.stringValue ?? "", artist: r.atIndex(5)?.stringValue ?? "", album: r.atIndex(6)?.stringValue ?? "", length: b == "com.spotify.client" ? len / 1000 : len)
             if r.numberOfItems >= 8, let u = r.atIndex(8)?.stringValue { cover = [id: u] }
             let on = r.atIndex(1)?.stringValue == "playing"; if hit == nil || (on && !hit!.2) { hit = (s, r.atIndex(2)!.doubleValue, on) }
         }
+        if let o = other.hit, Date().timeIntervalSince1970 * 1000 - o.stamp < 6000, hit == nil || (o.on && !hit!.2) { hit = (o.song, o.pos, o.on); when = o.stamp; if o.rough { loose = 0.6 } }
         if hit == nil, demo, (await js("pos", 0) as? Double ?? 0) > 92 { demo = false; await js("song", ""); await js("card", ""); await placeGrip(); await js("clock", 0, false) }
-        guard let (s, pos, on) = hit else { if !song.id.isEmpty { song = Song(); playing = false; status = "还没在放歌"; await js("song", ""); await js("card", ""); await placeGrip(); await js("clock", 0, false) }; return }
-        demo = false; let stamp = Date().timeIntervalSince1970 * 1000
+        guard let (s, pos, on) = hit else { if denied { status = "没有权限读播放器，去系统设置 → 隐私与安全性 → 自动化里打开" }; if !song.id.isEmpty { song = Song(); playing = false; if !denied { status = "还没在放歌" };  await js("song", ""); await js("card", ""); await placeGrip(); await js("clock", 0, false); mate.lay() }; return }
+        demo = false; let stamp = when ?? Date().timeIntervalSince1970 * 1000
+        if s != song, s.name == song.name, s.artist == song.artist, s.id.contains("|") != song.id.contains("|") { song = s }     // 同一首歌，只是换了条路读到
         if s != song {
             song = s; status = "\(s.name) · 找歌词中"; await js("song", ""); await js("clock", pos, on, stamp)
-            async let lx = App.lyrics(s), ax = App.art(s, cover[s.id]), fx = App.face(s), gx = App.genres(s); var (l, art, img) = await (lx, ax, fx); let gs = await gx; guard song == s else { return }; genre = gs; if img == nil { img = art }
-            art0 = art; await dress(s, art); setup?.fresh(); await js("card", s.name, s.artist, img ?? ""); await placeGrip()
+            let own = other.pics[s.id] ?? App.ownArt(s), link0 = cover[s.id]; async let lx = App.lyrics(s), ax = App.art(s, link0, own); let fb = Later<String?>(nil) { await App.face(s) }, gb = Later<[String]>([]) { await App.genres(s) }, t0 = Date(); let (l, art) = await (lx, ax)
+            // 头像和曲风最多等三秒，连得慢就先把歌词放出来，头像到了再换上
+            while !(fb.done && gb.done), Date().timeIntervalSince(t0) < 3 { try? await Task.sleep(nanoseconds: 50_000_000) }
+            guard song == s else { return }; genre = gb.value; let img = fb.value ?? art
+            if !fb.done { Task { while !fb.done { try? await Task.sleep(nanoseconds: 200_000_000) }; if song == s, let f = fb.value { await js("card", s.name, s.artist, f); await placeGrip() } } }
+            art0 = art; await dress(s, art); mate.lay(); setup?.fresh(); await js("card", s.name, s.artist, img ?? ""); await placeGrip()
             status = "\(s.name) · \(s.artist)" + (l == nil ? "（歌词库里没有）" : ""); await js("song", l ?? ""); playing = on; if look == App.ownAlbum { Task { offerFont() } }; note("换歌：\(s.name) / \(s.artist)，样子 \(look)，头像 \(img == nil ? "没有" : "有")，歌词 \(await js("count") ?? 0) 行")
         }
         let now = (await js("pos", stamp) as? Double ?? 0), gap = log == nil ? 0 : (await js("gap") as? Double ?? 0)
         note(String(format: "播放器 %.2f 秒，歌词条 %.2f 秒，%@，最长一帧 %.0f 毫秒", pos, now, on ? "在放" : "暂停", gap))
-        if on != playing || abs(now - pos - shift) > 0.3 { playing = on; await js("clock", pos + shift, on, stamp) }
+        if on != playing || abs(now - pos - shift) > loose { playing = on; await js("clock", pos + shift, on, stamp) }
     }
     // —— 歌词只在放歌时去公开歌词库 LRCLIB 取，不存到电脑里
     static func lyrics(_ s: Song) async -> String? {
@@ -190,21 +205,48 @@ func dress(_ s: Song, _ art: String?) async {
             return try? JSONSerialization.jsonObject(with: d)
         }
         if let j = await get("get", ["artist_name": s.artist, "track_name": s.name, "album_name": s.album, "duration": String(Int(s.length.rounded()))]) as? [String: Any], let l = j["syncedLyrics"] as? String, !l.isEmpty { return l }
-        let a = (await get("search", ["artist_name": s.artist, "track_name": name]) as? [[String: Any]] ?? []).filter { !(($0["syncedLyrics"] as? String) ?? "").isEmpty }
         let gap = { (x: [String: Any]) in abs((x["duration"] as? Double ?? 0) - s.length) }
-        guard let b = a.min(by: { gap($0) < gap($1) }), s.length == 0 || gap(b) < 8 else { return nil }
-        return b["syncedLyrics"] as? String
+        // 先照原样找；国内软件常把几个歌手写在一起，再只用第一个找；中文歌再换成繁体找一遍
+        let one = main(s.artist), bare = name.replacingOccurrences(of: #"\s*[（(].*$"#, with: "", options: .regularExpression)
+        let hant = { (x: String) in x.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? x }; var seen: Set<String> = []
+        for (a, n) in [(s.artist, name), (one, bare), (hant(one), hant(bare))] where !n.isEmpty && seen.insert(a + "|" + n).inserted {
+            let l = (await get("search", ["artist_name": a, "track_name": n]) as? [[String: Any]] ?? []).filter { !(($0["syncedLyrics"] as? String) ?? "").isEmpty }
+            if let b = l.min(by: { gap($0) < gap($1) }), s.length == 0 || gap(b) < 8 { return b["syncedLyrics"] as? String }
+        }
+        return nil
     }
     // —— 图片：歌手头像用 Spotify 上那张（从歌曲的公开页面找到歌手，再取公开的歌手图），取不到再按名字去 Deezer 找
-    static func get(_ u: String) async -> Data? { guard let u = URL(string: u) else { return nil }; var r = URLRequest(url: u, timeoutInterval: 12); r.setValue("lyrics-bar/1.0", forHTTPHeaderField: "User-Agent"); guard let (d, h) = try? await URLSession.shared.data(for: r), (h as? HTTPURLResponse)?.statusCode == 200 else { return nil }; return d }
+    static var down: [String: Date] = [:]
+    static func get(_ u: String) async -> Data? {
+        guard let u = URL(string: u), let host = u.host, down[host, default: .distantPast] < Date() else { return nil }; var r = URLRequest(url: u, timeoutInterval: 8); r.setValue("lyrics-bar/1.0", forHTTPHeaderField: "User-Agent"); 
+        do { let (d, h) = try await URLSession.shared.data(for: r); return (h as? HTTPURLResponse)?.statusCode == 200 ? d : nil }
+        catch { if [.timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .secureConnectionFailed, .networkConnectionLost].contains((error as? URLError)?.code) { down[host] = Date() + 300 }; return nil }     // 连不上的先歇五分钟，免得每首歌都干等
+    }
     static func json(_ u: String) async -> [String: Any]? { guard let d = await get(u) else { return nil }; return try? JSONSerialization.jsonObject(with: d) as? [String: Any] }
     static func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
     static func pack(_ d: Data) -> String { "data:image/jpeg;base64," + d.base64EncodedString() }
     static var faces: [String: String] = [:]
-    static func art(_ s: Song, _ u: String?) async -> String? {
+    static func art(_ s: Song, _ u: String?, _ own: Data? = nil) async -> String? {
+        if let own, let r = NSBitmapImageRep(data: own), let j = r.representation(using: .jpeg, properties: [.compressionFactor: 0.88]) { return pack(j) }   // 播放器自己给了封面就用
         if let u, let d = await get(u) { return pack(d) }
+        if !s.id.hasPrefix("spotify:"), let u = await apple(s), let d = await get(u) { return pack(d) }
         guard let a = await json("https://api.deezer.com/search?limit=5&q=" + enc(s.artist + " " + s.name))?["data"] as? [[String: Any]], let u = (a.first?["album"] as? [String: Any])?["cover_big"] as? String, let d = await get(u) else { return nil }
         return pack(d)
+    }
+    // Apple Music 自己手里的封面，直接问它要；资料库以外的歌有时候要不到
+    static func ownArt(_ s: Song) -> Data? {
+        guard !s.id.isEmpty, !s.id.contains("|"), !s.id.contains(":"), !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty else { return nil }
+        let d = NSAppleScript(source: "tell application \"Music\" to get raw data of artwork 1 of current track")!.executeAndReturnError(nil).data; return d.count > 1000 ? AI.small(d) : nil
+    }
+    // 没有封面地址的，去苹果的公开搜索里按歌名、歌手、时长对；繁体简体当成一样
+    static func plain(_ x: String) -> String { (x.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? x).lowercased().replacingOccurrences(of: #"\s*[（(\[].*$|\s"#, with: "", options: .regularExpression) }
+    static func main(_ a: String) -> String { a.components(separatedBy: CharacterSet(charactersIn: "/、,，;&")).first!.trimmingCharacters(in: .whitespaces) }
+    static func apple(_ s: Song) async -> String? {
+        let who = plain(main(s.artist)), what = plain(s.name); guard !what.isEmpty else { return nil }
+        let l = (await json("https://itunes.apple.com/search?country=hk&media=music&entity=song&limit=15&term=" + enc(main(s.artist) + " " + s.name.replacingOccurrences(of: #"\s*[（(].*$"#, with: "", options: .regularExpression)))?["results"] as? [[String: Any]] ?? []).filter { x in
+            let a = plain(x["artistName"] as? String ?? ""), n = plain(x["trackName"] as? String ?? ""); return n.hasPrefix(what) && (who.isEmpty || a.contains(who) || (!a.isEmpty && who.contains(a))) }
+        let far = { (x: [String: Any]) in (plain(x["collectionName"] as? String ?? "") == plain(s.album) ? 0.0 : 3) + (plain(x["trackName"] as? String ?? "") == what ? 0 : 5) + (s.length == 0 ? 0 : min(20, abs((x["trackTimeMillis"] as? Double ?? 0) / 1000 - s.length))) }
+        return (l.min { far($0) < far($1) }?["artworkUrl100"] as? String)?.replacingOccurrences(of: "100x100bb", with: "600x600bb")
     }
     static func genres(_ s: Song) async -> [String] {     // 曲风，兜底挑字体用
         guard let a = (await json("https://api.deezer.com/search?limit=1&q=" + enc(s.artist + " " + s.name))?["data"] as? [[String: Any]])?.first?["album"] as? [String: Any], let id = a["id"] as? Int, let g = (await json("https://api.deezer.com/album/\(id)")?["genres"] as? [String: Any])?["data"] as? [[String: Any]] else { return [] }
@@ -255,7 +297,7 @@ func dress(_ s: Song, _ art: String?) async {
     @objc func move() { let on = handle.isHidden; handle.isHidden = !on; panel.ignoresMouseEvents = !on; if !on { D.set(NSStringFromRect(panel.frame), forKey: "bar") }; Task { await placeGrip() } }
     @objc func demoTap() { Task { if demo { demo = false; await js("song", ""); await js("card", ""); await placeGrip(); song = Song() } else { await showDemo() } } }
     @objc func author() { NSWorkspace.shared.open(URL(string: "https://www.xiaohongshu.com/user/profile/5e30224d0000000001002b1b")!) }
-    @objc func quit() { D.set(NSStringFromRect(panel.frame), forKey: "bar"); NSApp.terminate(nil) }
+    @objc func quit() { other.stop(); D.set(NSStringFromRect(panel.frame), forKey: "bar"); NSApp.terminate(nil) }
     func showDemo() async { demo = true; await js("card", "示例歌曲", "歌手名", ""); await placeGrip(); await js("song", try! String(contentsOf: Bundle.main.url(forResource: "demo", withExtension: "lrc")!, encoding: .utf8)); await js("clock", 0, true) }
     func snap(_ n: String) async { guard let im = try? await web.takeSnapshot(configuration: WKSnapshotConfiguration()), let d = NSBitmapImageRep(data: im.tiffRepresentation!)?.representation(using: .png, properties: [:]) else { print("截不到图"); return }; try? d.write(to: URL(fileURLWithPath: test! + "/\(n).png")) }
     // —— 几乎全透明地自查，不打扰用户

@@ -25,9 +25,9 @@ struct PodEvent: Decodable {
         return (s, duration > 0 ? min(p, duration) : p, on)
     }
 
-    static func select(local: Playback?, remote: PodEvent?, current: Song, now: Double) -> Playback? {
-        if local?.playing == true { return local }
-        return remote?.playback(at: now, current: current) ?? local
+    func preferred(over local: Playback?, current: Song, now: Double) -> Playback? {
+        guard local?.playing != true else { return nil }
+        return playback(at: now, current: current)
     }
 }
 

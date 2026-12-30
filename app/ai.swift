@@ -74,7 +74,7 @@ enum AI {
     static func schema(_ f: [(String, Any, String)]) -> [String: Any] {
         ["type": "object", "additionalProperties": false, "required": f.map { $0.0 }, "properties": Dictionary(uniqueKeysWithValues: f.map { k, t, d in var t = t as! [String: Any]; t["description"] = d; return (k, t) })]
     }
-    static func prompt(_ s: Song, _ faces: [[String]], _ f: [(String, Any, String)], chat: Bool = false) -> String {   // chat：用户自己贴进聊天框的，答案放代码块里好复制
+    static func prompt(_ s: Song, _ faces: [[String]], _ f: [(String, Any, String)], chat: Bool = false, to id: String? = nil) -> String {   // chat：用户自己贴进聊天框的，答案放代码块里好复制；id：给电脑上的助手，答案写进文件
         let about = String(data: try! JSONSerialization.data(withJSONObject: ["歌手": s.artist, "专辑": s.album, "正在放的歌": s.name], options: [.sortedKeys]), encoding: .utf8)!
         let rows = f.map { k, t, d in let v = (t as! [String: Any])["enum"] as? [String]; return "- \(k)：\(d)" + (v != nil && k != "font" ? "，可选 " + v!.joined(separator: " / ") : "") }.joined(separator: "\n")
         return """
@@ -92,7 +92,7 @@ enum AI {
         字体表：
         \(faces.map { "- \($0[0])：\($0[1])" }.joined(separator: "\n"))
 
-        \(chat ? "只回一个 JSON 对象，放在一个代码块里，前后不要写别的字，也不要画图。每一项都要有：" : "只回一个 JSON 对象，不要写别的字，也不要用代码块包起来。每一项都要有：")
+        \(id != nil ? "把一个 JSON 对象存成 answer.json，文件里只放这个 JSON。每一项都要有：\n- id：编号，照抄 \(id!)" : chat ? "只回一个 JSON 对象，放在一个代码块里，前后不要写别的字，也不要画图。每一项都要有：" : "只回一个 JSON 对象，不要写别的字，也不要用代码块包起来。每一项都要有：")
         \(rows)
         """
     }
@@ -101,7 +101,7 @@ enum AI {
         guard let x = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         x.interpolationQuality = .high; x.draw(c, in: CGRect(x: 0, y: 0, width: w, height: h)); return x.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .jpeg, properties: [.compressionFactor: 0.88]) }
     }
-    static func question(_ s: Song, _ faces: [[String]], _ drawn: [String], chat: Bool = false) -> String { prompt(s, faces, form(faces.map { $0[0] }, drawn + icons.keys.sorted()), chat: chat) }
+    static func question(_ s: Song, _ faces: [[String]], _ drawn: [String], chat: Bool = false, to id: String? = nil) -> String { prompt(s, faces, form(faces.map { $0[0] }, drawn + icons.keys.sorted()), chat: chat, to: id) }
     // 从 AI 的回答里把那张表挑出来，前后多写了字、包了代码块都行
     static func read(_ t: String) -> [String: Any]? {
         var t = t; if let r = t.range(of: "</think>") { t = String(t[r.upperBound...]) }

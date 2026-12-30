@@ -3,10 +3,12 @@ MIT License
 Copyright (c) 2026 Gabriel Xie
 
 This license applies to the source code in this repository only. The images in
-docs/ show artists' portraits and album-inspired styling that belong to their
+docs/ and app/cn/ show artists' portraits and album-inspired styling that belong to their
 respective owners and are NOT covered by this license. The fonts in app/fonts/
 (Pacifico, Titan One) are licensed separately under the SIL Open Font License
-1.1; see https://openfontlicense.org and the license field inside each file.
+1.1; see https://openfontlicense.org and the license field inside each file. The
+fonts in app/cn/ are modified versions of open fonts and are also licensed under
+the SIL Open Font License 1.1; see app/cn/字体授权.txt.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

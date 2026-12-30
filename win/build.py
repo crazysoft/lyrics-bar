@@ -72,9 +72,10 @@ def main():
     for l in ('zh-CN', 'en-US'): shutil.copy(f'{shell}/locales/{l}.pak', out + '/locales')
     os.makedirs(out + '/许可证'); shutil.copy(shell + '/LICENSE', out + '/许可证/Electron.txt'); shutil.copy(shell + '/LICENSES.chromium.html', out + '/许可证/Chromium.html'); shutil.copy(root + '/LICENSE', out + '/许可证/桌面歌词条.txt')
     app = out + '/resources/app'; os.makedirs(app + '/view')
-    for f in ('package.json', 'main.js', 'ai.js', 'chatgpt.js', 'box.js', 'clock.js', 'find.js', 'fonts.js', 'page.js', 'setup.js', 'mate.js', 'setup-bridge.js', 'setup.html', 'media.ps1', 'hant.txt', 'icon.png', 'tray.ico'): shutil.copy(f'{here}/{f}', app)
-    for f in ('lyrics.html', 'paper.js', 'demo.lrc', 'guide.md'): shutil.copy(f'{root}/app/{f}', app + '/view')
+    for f in ('package.json', 'main.js', 'ai.js', 'chatgpt.js', 'box.js', 'clock.js', 'find.js', 'fonts.js', 'page.js', 'knob.js', 'setup.js', 'mate.js', 'setup-bridge.js', 'setup.html', 'media.ps1', 'title.ps1', 'hant.txt', 'icon.png', 'tray.ico'): shutil.copy(f'{here}/{f}', app)
+    for f in ('lyrics.html', 'cn.js', 'paper.js', 'demo.lrc', 'guide.md', 'watch.sh', 'watch.ps1'): shutil.copy(f'{root}/app/{f}', app + '/view')
     shutil.copytree(root + '/app/fonts', app + '/view/fonts', ignore=shutil.ignore_patterns('.DS_Store'))
+    shutil.copytree(root + '/app/cn', app + '/view/cn', ignore=shutil.ignore_patterns('.DS_Store'))
     ico = open(here + '/app.ico', 'rb').read(); L = []
     for i in range(struct.unpack_from('<H', ico, 4)[0]): w, *_, s, o = struct.unpack_from('<BBBBHHII', ico, 6 + 16 * i); L.append((w or 256, ico[o:o + s]))
     patch(shell + '/electron.exe', f'{out}/{name}.exe', icon(L), version({'CompanyName': 'Gabriel Xie', 'FileDescription': name, 'FileVersion': ver, 'InternalName': name, 'LegalCopyright': 'MIT，作者 Gabriel Xie（小红书 @盖比Gabe）', 'OriginalFilename': name + '.exe', 'ProductName': name, 'ProductVersion': ver}, ver))

@@ -32,6 +32,7 @@ while ($true) {
       $list += $o
     } catch { $bad = [string]$_ }
   }
-  Say @{ t = (Secs ([DateTimeOffset]::UtcNow)); all = @($list); bad = $bad }
+  $open = @(); try { $open = @(Get-Process -Name cloudmusic, QQMusic, KuGou -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName } | Select-Object -Unique) } catch { }
+  Say @{ t = (Secs ([DateTimeOffset]::UtcNow)); all = @($list); bad = $bad; open = @($open) }
   Start-Sleep -Milliseconds 600
 }

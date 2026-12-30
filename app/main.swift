@@ -13,7 +13,8 @@ final class Handle: NSView {            // 「挪位置」时盖在上面，负�
         s.draw(at: NSPoint(x: 22, y: bounds.height - 34), withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white])
     }
 }
-final class Grip: NSView {              // 盖在头像上的透明小把手：按住就能拖，右键出菜单
+final class Grip: NSView {              // 盖在头像上的透明小把手：按住就能拖，右键出菜单；头像不放的时候盖在 ♪ 上，点一下也出菜单
+    var tap = false
     var from = NSPoint.zero, at = NSPoint.zero; var moved: () -> Void = {}; var pop: () -> NSMenu? = { nil }
     override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
@@ -24,7 +25,10 @@ final class Grip: NSView {              // 盖在头像上的透明小把手：�
         if let s = NSScreen.screens.first(where: { $0.frame.contains(p) })?.frame, w.frame.width > s.width * 0.95 { x = s.minX }
         w.setFrameOrigin(NSPoint(x: x, y: at.y + p.y - from.y))
     }
-    override func mouseUp(with e: NSEvent) { NSCursor.pop(); moved() }
+    override func mouseUp(with e: NSEvent) {
+        NSCursor.pop(); let p = NSEvent.mouseLocation, still = hypot(p.x - from.x, p.y - from.y) < 4
+        if tap, still { window!.parent?.setFrameOrigin(at); pop()?.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: self) } else { moved() }
+    }
     override func menu(for e: NSEvent) -> NSMenu? { pop() }
 }
 @MainActor final class Later<T> { var value: T, done = false; init(_ v: T, _ f: @escaping @MainActor () async -> T) { value = v; Task { value = await f(); done = true } } }     // 先放着跑，到了再用
@@ -32,10 +36,12 @@ final class Grip: NSView {              // 盖在头像上的透明小把手：�
     let test = CommandLine.arguments.firstIndex(of: "--selftest").map { CommandLine.arguments[$0 + 1] }
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
     let web = WKWebView(frame: .zero), handle = Handle(), grip = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false), item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    var fonts: [String] = [], song = Song(), playing = false, busy = false, shots = 0, ready = false, cover: [String: String] = [:], look = "", demo = false, art0: String?, shift = 0.0, fails: [String: Int] = [:], status = "还没在放歌"
+    var fonts: [String] = [], song = Song(), playing = false, busy = false, shots = 0, ready = false, cover: [String: String] = [:], look = "", demo = false, art0: String?, fails: [String: Int] = [:], status = "还没在放歌"
     // 用户自己的 AI：连的哪家、正在问哪几张、上次问是什么时候；halt 是钥匙或模型有问题，等用户改
     var link: Link?, setup: Setup?, asking: Set<String> = [], tried: [String: Date] = [:], halt = false, aiSay = "", faces: [[String]] = [], drawn: [String] = [], genre: [String] = []
     var font: String { get { D.string(forKey: "font") ?? "娅娅新专辑" } set { D.set(newValue, forKey: "font") } }
+    // 五张中文专辑的背景横幅：auto 只有黄专带，on 都带，off 都不带
+    var banner: String { get { D.string(forKey: "banner") ?? "auto" } set { D.set(newValue, forKey: "banner") } }
     var layout: String { get { D.string(forKey: "layout") ?? "left" } set { D.set(newValue, forKey: "layout") } }
     var auto: Bool { get { D.object(forKey: "auto") as? Bool ?? true } set { D.set(newValue, forKey: "auto") } }   // 样子跟着专辑走
     let other = Other(); lazy var mate = Mate(self); var scripted = true
@@ -60,6 +66,7 @@ final class Grip: NSView {              // 盖在头像上的透明小把手：�
         for v in [web, handle] as [NSView] { v.frame = box.bounds; v.autoresizingMask = [.width, .height]; box.addSubview(v) }
         handle.isHidden = true; web.setValue(false, forKey: "drawsBackground"); web.navigationDelegate = self
         let u = Bundle.main.url(forResource: "lyrics", withExtension: "html")!; web.loadFileURL(u, allowingReadAccessTo: u.deletingLastPathComponent())
+        if layout == "none", !D.bool(forKey: "toldKnob") { tell = Date() + 12; D.set(true, forKey: "toldKnob") }     // 以前就关掉头像的，更新后第一次打开也说一声
         item.button?.title = "♪"; let m = NSMenu(); m.delegate = self; item.menu = m; panel.orderFrontRegardless()
         let g = Grip(); grip.contentView = g; grip.isOpaque = false; grip.backgroundColor = .clear; grip.hasShadow = false; grip.level = .floating; grip.hidesOnDeactivate = false; grip.collectionBehavior = panel.collectionBehavior
         g.moved = { [unowned self] in D.set(NSStringFromRect(panel.frame), forKey: "bar") }; g.pop = { [unowned self] in item.menu }
@@ -92,8 +99,24 @@ final class Grip: NSView {              // 盖在头像上的透明小把手：�
         if a.runModal() == .alertFirstButtonReturn { waiting = true; NSWorkspace.shared.open(URL(string: App.ownPage)!) }
     }
     func placeGrip() async {
-        guard handle.isHidden, let g = await js("grip") as? [Double] else { panel.removeChildWindow(grip); grip.orderOut(nil); return }
+        // 头像不放的时候没有头像可按，改成盯着鼠标，停在歌词上就放一个 ♪ 出来
+        if layout == "none", handle.isHidden { if watch == nil { watch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in MainActor.assumeIsolated { self.peek(NSEvent.mouseLocation) } } } } else { watch?.invalidate(); watch = nil; knob = 0; await js("knob", 0) }
+        guard handle.isHidden, let g = await js(layout == "none" ? "knob" : "grip", knob) as? [Double] else { panel.removeChildWindow(grip); grip.orderOut(nil); return }
+        (grip.contentView as! Grip).tap = layout == "none"
         let f = panel.frame; grip.setFrame(NSRect(x: f.minX + g[0], y: f.maxY - g[1] - g[3], width: g[2], height: g[3]), display: true); if test != nil { grip.alphaValue = 0.02 }; if grip.parent == nil { panel.addChildWindow(grip, ordered: .above) }
+    }
+    // ♪ 什么时候出来：鼠标到歌词左边半秒、或者在别处的字上停住，就出来；离开一秒多或者三秒没动就收，免得干活时老冒出来；刚选「不放」时带着说明先亮八秒
+    var watch: Timer?, knob = 0, inside = 0, away = 0, rest = 0, spot = NSPoint.zero, tell = Date.distantPast
+    func peek(_ p: NSPoint) {
+        let on = grip.isVisible && grip.frame.insetBy(dx: -6, dy: -6).contains(p), near = on || (panel.isVisible && panel.frame.contains(p))
+        rest = p == spot ? rest + 1 : 0; spot = p; inside = near ? inside + 1 : 0; away = near ? 0 : away + 1
+        let left = p.x < panel.frame.minX + panel.frame.width / 3, out = near && rest < 12 && (knob == 1 || (left ? inside >= 2 : rest >= 3))
+        let want = tell > Date() ? 2 : on || out || (knob == 1 && !near && away < 5) ? 1 : 0
+        if want != knob { knob = want; Task { await placeGrip() } }
+    }
+    // 右上角图标多的时候 ♪ 会被挤掉，再打开一次软件就在鼠标旁边弹出菜单
+    func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        note("又打开了一次"); if test == nil { DispatchQueue.main.async { self.item.menu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) } }; return false
     }
     // 样子跟着专辑走：单独做过的专辑用专门那套，其他的从封面配；用户自己固定了一套就用固定的
 func dress(_ s: Song, _ art: String?) async {
@@ -127,12 +150,12 @@ func dress(_ s: Song, _ art: String?) async {
     }
     func put(_ s: Song, _ o: [String: Any]) async { AI.keep(s, o, save: test == nil); if AI.tag(song) == AI.tag(s), auto, await js("skin", s.artist, s.album, s.name, "", "") as? String == "" { await wear(o, false) } }
     @objc func openAI() { if setup == nil { setup = Setup(self) }; setup!.show() }
-    @objc func byHand() { if setup == nil { setup = Setup(self) }; setup!.show(2) }
-    @objc func redo() { ask(song, art0, again: true) }
+    @objc func byHand() { if setup == nil { setup = Setup(self) }; setup!.show(mate.on ? 0 : 2) }
+    @objc func redo() { if link == nil, mate.here { mate.again() } else { ask(song, art0, again: true) } }
     func webView(_ v: WKWebView, didFinish n: WKNavigation!) { Task {
         fonts = await js("fonts") as? [String] ?? []; faces = await js("faces") as? [[String]] ?? []; drawn = await js("drawn") as? [String] ?? []; ready = true; if test == nil { link = Link.saved() }
         for n in ["Just Like Heaven", "Citadel Script", D.string(forKey: "family") ?? ""] { await ship(n) }
-        await js("ready"); await js("font", font); await js("size", size); await js("layout", layout); if let n = D.string(forKey: "family") { await js("family", n) }
+        await js("ready"); await js("font", font); await js("size", size); await js("layout", layout); await js("banner", banner); if let n = D.string(forKey: "family") { await js("family", n) }
         // 自查：没装原版字时先用普通手写体，装上以后自己换过来
         if test != nil, CommandLine.arguments.contains("--fonttest") {
             await showDemo(); await js("clock", 9, true, 0); print("一开始有原版字", shipped.contains(App.own)); menuNeedsUpdate(item.menu!); print("菜单里有安装入口", item.menu!.items.contains { $0.action == #selector(getFont) }); fflush(stdout); try? await Task.sleep(nanoseconds: 1_000_000_000); await snap("没装")
@@ -145,6 +168,9 @@ func dress(_ s: Song, _ art: String?) async {
         if test != nil, CommandLine.arguments.contains("--mate") { await mateTest(); return }
         if test != nil, CommandLine.arguments.contains("--look") { await lookTest(); return }
         if test != nil, CommandLine.arguments.contains("--mark") { await markTest(); return }
+        if test != nil, CommandLine.arguments.contains("--exit") { await exitTest(); return }
+        if test != nil, CommandLine.arguments.contains("--win") { await winTest(); return }
+        if test != nil, CommandLine.arguments.contains("--auto") { await autoTest(); return }
         if test != nil, CommandLine.arguments.contains("--aitest") { await aitest(); return }
         #endif
         if test != nil { await selftest(); return }
@@ -162,26 +188,32 @@ func dress(_ s: Song, _ art: String?) async {
     // —— 读正在放的歌；只问已经开着的播放器，不会把播放器叫起来
     static let src = ["com.spotify.client": ("Spotify", "id of current track"), "com.apple.Music": ("Music", "persistent ID of current track")]
     static func script(_ b: String) -> NSAppleScript { let (n, id) = src[b]!; return NSAppleScript(source: "tell application \"\(n)\"\nset s to player state as text\nif s is \"stopped\" then return {s}\nreturn {s, player position, \(id), name of current track, artist of current track, album of current track, duration of current track\(n == "Spotify" ? ", artwork url of current track" : "")}\nend tell")! }
+    static func quick(_ b: String) -> NSAppleScript { let (n, id) = src[b]!; return NSAppleScript(source: "tell application \"\(n)\"\nset s to player state as text\nif s is \"stopped\" then return {s}\nreturn {s, player position, \(id)}\nend tell")! }
+    // 手动调的快慢只算这一首，记在用户自己电脑里，下次放还算数
+    var shift: Double { get { (UserDefaults.standard.dictionary(forKey: "shifts") as? [String: Double])?[song.name + "|" + song.artist] ?? 0 } set { guard !song.name.isEmpty else { return }; var d = UserDefaults.standard.dictionary(forKey: "shifts") as? [String: Double] ?? [:]; d[song.name + "|" + song.artist] = newValue == 0 ? nil : newValue; UserDefaults.standard.set(d, forKey: "shifts") } }
+    lazy var quicks = Dictionary(uniqueKeysWithValues: App.src.keys.map { ($0, App.quick($0)) }); var known: [String: Song] = [:], offs: [Double] = []
     lazy var scripts = Dictionary(uniqueKeysWithValues: App.src.keys.map { ($0, App.script($0)) })
     func poll() async {
-        guard ready, !busy else { return }; busy = true; defer { busy = false }; await mate.look(); if waiting, await ship(App.own) { waiting = false }; var hit: (Song, Double, Bool)?, when: Double?, loose = 0.3, denied = false; other.look()
+        guard ready, !busy else { return }; busy = true; defer { busy = false }; await mate.look(); if waiting, await ship(App.own) { waiting = false }; var hit: (Song, Double, Bool)?, when: Double?, rough = false, denied = false; other.look()
         for b in ["com.spotify.client", "com.apple.Music"] where scripted && !NSRunningApplication.runningApplications(withBundleIdentifier: b).isEmpty {
-            var e: NSDictionary?; let r = scripts[b]!.executeAndReturnError(&e)
+            var e: NSDictionary?; let a = Date(), q = quicks[b]!.executeAndReturnError(&e), mid = (a.timeIntervalSince1970 + Date().timeIntervalSince1970) * 500, same = known[b].flatMap { $0.id == q.atIndex(3)?.stringValue ? $0 : nil }
+            let r = e == nil && same == nil ? scripts[b]!.executeAndReturnError(&e) : q
             // 没给权限，或者 macOS 26 早期版本放资料库以外的歌，直接问会读不到，改从系统的「正在播放」里看
             if let c = e?[NSAppleScript.errorNumber] as? Int { if c == -1743 { denied = true }; fails[b, default: 0] += 1; if fails[b]! > 1 { other.also.insert(b) }; continue }
+            if let s = same { fails[b] = 0; other.also.remove(b); denied = false; let on = q.atIndex(1)?.stringValue == "playing"; if hit == nil || (on && !hit!.2) { hit = (s, q.atIndex(2)!.doubleValue, on); when = mid }; continue }
             guard r.numberOfItems >= 7, let id = r.atIndex(3)?.stringValue, !id.hasPrefix("spotify:ad") else { continue }   // 免费版的广告跳过
             fails[b] = 0; other.also.remove(b); denied = false
             let len = r.atIndex(7)!.doubleValue, s = Song(id: id, name: r.atIndex(4)?.stringValue ?? "", artist: r.atIndex(5)?.stringValue ?? "", album: r.atIndex(6)?.stringValue ?? "", length: b == "com.spotify.client" ? len / 1000 : len)
             if r.numberOfItems >= 8, let u = r.atIndex(8)?.stringValue { cover = [id: u] }
-            let on = r.atIndex(1)?.stringValue == "playing"; if hit == nil || (on && !hit!.2) { hit = (s, r.atIndex(2)!.doubleValue, on) }
+            let on = r.atIndex(1)?.stringValue == "playing"; known[b] = s; if hit == nil || (on && !hit!.2) { hit = (s, q.atIndex(3)?.stringValue == id ? q.atIndex(2)!.doubleValue : r.atIndex(2)!.doubleValue, on); when = mid }
         }
-        if let o = other.hit, Date().timeIntervalSince1970 * 1000 - o.stamp < 6000, hit == nil || (o.on && !hit!.2) { hit = (o.song, o.pos, o.on); when = o.stamp; if o.rough { loose = 0.6 } }
+        if let o = other.hit, Date().timeIntervalSince1970 * 1000 - o.stamp < 6000, hit == nil || (o.on && !hit!.2) { hit = (o.song, o.pos, o.on); when = o.stamp; rough = o.rough }
         if hit == nil, demo, (await js("pos", 0) as? Double ?? 0) > 92 { demo = false; await js("song", ""); await js("card", ""); await placeGrip(); await js("clock", 0, false) }
-        guard let (s, pos, on) = hit else { if denied { status = "没有权限读播放器，去系统设置 → 隐私与安全性 → 自动化里打开" }; if !song.id.isEmpty { song = Song(); playing = false; if !denied { status = "还没在放歌" };  await js("song", ""); await js("card", ""); await placeGrip(); await js("clock", 0, false); mate.lay() }; return }
+        guard let (s, said, on) = hit else { if denied { status = "没有权限读播放器，去系统设置 → 隐私与安全性 → 自动化里打开" }; if !song.id.isEmpty { song = Song(); playing = false; if !denied { status = "还没在放歌" };  await js("song", ""); await js("card", ""); await placeGrip(); await js("clock", 0, false); mate.lay() }; return }
         demo = false; let stamp = when ?? Date().timeIntervalSince1970 * 1000
         if s != song, s.name == song.name, s.artist == song.artist, s.id.contains("|") != song.id.contains("|") { song = s }     // 同一首歌，只是换了条路读到
         if s != song {
-            song = s; status = "\(s.name) · 找歌词中"; await js("song", ""); await js("clock", pos, on, stamp)
+            song = s; offs = []; status = "\(s.name) · 找歌词中"; await js("song", ""); await js("clock", said + shift, on, stamp)
             let own = other.pics[s.id] ?? App.ownArt(s), link0 = cover[s.id]; async let lx = App.lyrics(s), ax = App.art(s, link0, own); let fb = Later<String?>(nil) { await App.face(s) }, gb = Later<[String]>([]) { await App.genres(s) }, t0 = Date(); let (l, art) = await (lx, ax)
             // 头像和曲风最多等三秒，连得慢就先把歌词放出来，头像到了再换上
             while !(fb.done && gb.done), Date().timeIntervalSince(t0) < 3 { try? await Task.sleep(nanoseconds: 50_000_000) }
@@ -190,9 +222,11 @@ func dress(_ s: Song, _ art: String?) async {
             art0 = art; await dress(s, art); mate.lay(); setup?.fresh(); await js("card", s.name, s.artist, img ?? ""); await placeGrip()
             status = "\(s.name) · \(s.artist)" + (l == nil ? "（歌词库里没有）" : ""); await js("song", l ?? ""); playing = on; if look == App.ownAlbum { Task { offerFont() } }; note("换歌：\(s.name) / \(s.artist)，样子 \(look)，头像 \(img == nil ? "没有" : "有")，歌词 \(await js("count") ?? 0) 行")
         }
+        // 每次读到的都有一点点晃，取最近几次的中间值；一下子差很多就是拖了进度条，重新算
+        let raw = said - stamp / 1000; if !on || on != playing || (offs.count > 0 && abs(raw - Clock.mid(offs)) > 0.6) { offs = [] }; offs = (offs + [raw]).suffix(5); let pos = Clock.mid(offs) + stamp / 1000
         let now = (await js("pos", stamp) as? Double ?? 0), gap = log == nil ? 0 : (await js("gap") as? Double ?? 0)
         note(String(format: "播放器 %.2f 秒，歌词条 %.2f 秒，%@，最长一帧 %.0f 毫秒", pos, now, on ? "在放" : "暂停", gap))
-        if on != playing || abs(now - pos - shift) > loose { playing = on; await js("clock", pos + shift, on, stamp) }
+        if on != playing || abs(now - pos - shift) > (rough ? 0.6 : 0.07) { playing = on; await js("clock", pos + shift, on, stamp) }
     }
     // —— 歌词只在放歌时去公开歌词库 LRCLIB 取，不存到电脑里
     static func lyrics(_ s: Song) async -> String? {
@@ -273,20 +307,22 @@ func dress(_ s: Song, _ art: String?) async {
         add("样子跟着专辑走", #selector(autoTap), auto)
         let k = NSMenu(), ki = NSMenuItem(title: "固定用一套", action: nil, keyEquivalent: ""); for f in fonts { add(f, #selector(setFont(_:)), !auto && f == font, f, to: k) }; k.addItem(.separator())
         add(own == nil ? "换成我电脑里的字体…" : "换成我电脑里的字体…（\(own!)）", #selector(openFonts), own != nil, to: k); if own != nil { add("换回自带的字体", #selector(clearFont), to: k) }; ki.submenu = k; ki.state = auto ? .off : .on; m.addItem(ki)
-        if let l = link { add("AI 看专辑来配（\(l.maker.name.components(separatedBy: "（")[0])）…", #selector(openAI), true); if auto, !song.id.isEmpty, look == "AI 配的" || look == "跟着封面" { add("让 AI 重新配这张", #selector(redo)) } } else { add("连上我的 AI，每张专辑单独配…", #selector(openAI)); if auto, !song.id.isEmpty, look == "AI 配的" || look == "跟着封面" { add(look == "AI 配的" ? "这张重新拿给 AI 配…" : "把这张专辑拿给 AI 配…", #selector(byHand)) } }
+        if let l = link { add("AI 看专辑来配（\(l.maker.name.components(separatedBy: "（")[0])）…", #selector(openAI), true); if auto, !song.id.isEmpty, look == "AI 配的" || look == "跟着封面" { add("让 AI 重新配这张", #selector(redo)) } } else { let by = mate.here; add(by ? "AI 看专辑来配（电脑上的助手在盯着）…" : "连上我的 AI，每张专辑单独配…", #selector(openAI), by); if auto, !song.id.isEmpty, look == "AI 配的" || look == "跟着封面" { add(by ? "让 AI 重新配这张" : look == "AI 配的" ? "这张重新拿给 AI 配…" : "把这张专辑拿给 AI 配…", by ? #selector(redo) : #selector(byHand)) } }
         if !shipped.contains(App.own) { add("装上娅娅专辑的原版字…", #selector(getFont)) }
         m.addItem(.separator())
         let y = NSMenu(), yi = NSMenuItem(title: "歌手头像和歌名", action: nil, keyEquivalent: ""); for (t, v) in [("放左边", "left"), ("放上面", "top"), ("不放", "none")] { add(t, #selector(setLayout(_:)), layout == v, v, to: y) }; yi.submenu = y; m.addItem(yi)
+        let b = NSMenu(), bi = NSMenuItem(title: "中文专辑的背景横幅", action: nil, keyEquivalent: ""); for (t, v) in [("只有陶喆黄专带", "auto"), ("都带上", "on"), ("都不带", "off")] { add(t, #selector(setBanner(_:)), banner == v, v, to: b) }; bi.submenu = b; m.addItem(bi)
         let z = NSMenu(), zi = NSMenuItem(title: "字的大小", action: nil, keyEquivalent: ""); for (t, v) in [("小", 0.7), ("正常", 1.0), ("大", 1.3)] { add(t, #selector(setSize(_:)), size == v, v, to: z) }; zi.submenu = z; m.addItem(zi)
         let t = NSMenu(), ti = NSMenuItem(title: "透明度", action: nil, keyEquivalent: ""); for (n, v) in [("不透明", 1.0), ("稍微透明", 0.9), ("更透明", 0.75), ("很淡", 0.5)] { add(n, #selector(setAlpha(_:)), alpha == v, v, to: t) }; ti.submenu = t; m.addItem(ti)
-        let o = NSMenu(), oi = NSMenuItem(title: "歌词快了或慢了", action: nil, keyEquivalent: ""); add("早半秒出来", #selector(nudge(_:)), false, 0.5, to: o); add("晚半秒出来", #selector(nudge(_:)), false, -0.5, to: o); add("不调", #selector(nudge(_:)), shift == 0, 0.0, to: o); oi.submenu = o; m.addItem(oi)
-        add("按住头像就能拖到别处", nil); add(handle.isHidden ? "改大小" : "改好了", #selector(move)); add("不放歌也看看效果", #selector(demoTap), demo)
+        let o = NSMenu(), oi = NSMenuItem(title: "这首歌词快了或慢了", action: nil, keyEquivalent: ""); add("早半秒出来", #selector(nudge(_:)), false, 0.5, to: o); add("晚半秒出来", #selector(nudge(_:)), false, -0.5, to: o); add("早 3 秒出来", #selector(nudge(_:)), false, 3.0, to: o); add("晚 3 秒出来", #selector(nudge(_:)), false, -3.0, to: o); add("不调", #selector(nudge(_:)), shift == 0, 0.0, to: o); oi.submenu = o; m.addItem(oi)
+        add(layout == "none" ? "鼠标停在歌词上，左边会出来 ♪，按住能拖" : "按住头像就能拖到别处", nil); add(handle.isHidden ? "改大小" : "改好了", #selector(move)); add("不放歌也看看效果", #selector(demoTap), demo)
         m.addItem(.separator()); add("作者：小红书 @盖比Gabe", #selector(author)); add("退出", #selector(quit))
     }
-    @objc func setFont(_ i: NSMenuItem) { font = i.representedObject as! String; auto = false; Task { await js("font", font); await ship(App.own); if font == App.ownAlbum { offerFont() } } }
-    @objc func setLayout(_ i: NSMenuItem) { layout = i.representedObject as! String
+    @objc func setFont(_ i: NSMenuItem) { font = i.representedObject as! String; auto = false; Task { await js("font", font); await placeGrip(); await ship(App.own); if font == App.ownAlbum { offerFont() } } }
+    @objc func setBanner(_ i: NSMenuItem) { banner = i.representedObject as! String; Task { await js("banner", banner); await placeGrip() } }
+    @objc func setLayout(_ i: NSMenuItem) { layout = i.representedObject as! String; tell = layout == "none" ? Date() + 8 : .distantPast; D.set(true, forKey: "toldKnob")
         var f = panel.frame; let h = barH(f.width); f.origin.y += f.height - h; f.size.height = h; panel.setFrame(f, display: true); D.set(NSStringFromRect(f), forKey: "bar"); Task { await js("layout", layout); await placeGrip() } }
-    @objc func autoTap() { auto.toggle(); if auto { D.removeObject(forKey: "family") }; Task { await js("family", auto ? "" : (D.string(forKey: "family") ?? "")); await dress(song, art0) } }
+    @objc func autoTap() { auto.toggle(); if auto { D.removeObject(forKey: "family") }; Task { await js("family", auto ? "" : (D.string(forKey: "family") ?? "")); await dress(song, art0); await placeGrip() } }
     @objc func setSize(_ i: NSMenuItem) { size = i.representedObject as! Double; Task { await js("size", size) } }
     @objc func setAlpha(_ i: NSMenuItem) { alpha = i.representedObject as! Double; panel.animator().alphaValue = alpha }
     @objc func nudge(_ i: NSMenuItem) { let v = i.representedObject as! Double; shift = v == 0 ? 0 : shift + v }
@@ -297,7 +333,7 @@ func dress(_ s: Song, _ art: String?) async {
     @objc func move() { let on = handle.isHidden; handle.isHidden = !on; panel.ignoresMouseEvents = !on; if !on { D.set(NSStringFromRect(panel.frame), forKey: "bar") }; Task { await placeGrip() } }
     @objc func demoTap() { Task { if demo { demo = false; await js("song", ""); await js("card", ""); await placeGrip(); song = Song() } else { await showDemo() } } }
     @objc func author() { NSWorkspace.shared.open(URL(string: "https://www.xiaohongshu.com/user/profile/5e30224d0000000001002b1b")!) }
-    @objc func quit() { other.stop(); D.set(NSStringFromRect(panel.frame), forKey: "bar"); NSApp.terminate(nil) }
+    @objc func quit() { other.stop(); if mate.on { mate.drop("need.txt") }; D.set(NSStringFromRect(panel.frame), forKey: "bar"); NSApp.terminate(nil) }
     func showDemo() async { demo = true; await js("card", "示例歌曲", "歌手名", ""); await placeGrip(); await js("song", try! String(contentsOf: Bundle.main.url(forResource: "demo", withExtension: "lrc")!, encoding: .utf8)); await js("clock", 0, true) }
     func snap(_ n: String) async { guard let im = try? await web.takeSnapshot(configuration: WKSnapshotConfiguration()), let d = NSBitmapImageRep(data: im.tiffRepresentation!)?.representation(using: .png, properties: [:]) else { print("截不到图"); return }; try? d.write(to: URL(fileURLWithPath: test! + "/\(n).png")) }
     // —— 几乎全透明地自查，不打扰用户
@@ -311,7 +347,7 @@ func dress(_ s: Song, _ art: String?) async {
         // 自查：头像把手的位置、拖动，再过六首歌
         await placeGrip(); let f0 = panel.frame; print("把手", grip.frame, "能点", !grip.ignoresMouseEvents, "跟着窗口", grip.parent == panel)
         let g = grip.contentView as! Grip; g.at = f0.origin; let dy: CGFloat = f0.midY > NSScreen.main!.visibleFrame.midY ? -300 : 300, g0 = grip.frame.minY; panel.setFrameOrigin(NSPoint(x: f0.minX, y: f0.minY + dy)); print("窗口移动 \(Int(dy))，窗口实际移了", Int(panel.frame.minY - f0.minY), "把手移了", Int(grip.frame.minY - g0)); panel.setFrameOrigin(f0.origin)
-        let L = [("4ZtFanR9U6ndgddUvNcjcG", "the cure", "Olivia Rodrigo", "the cure"), ("2qSkIjg1o9h3YT9RAgYN75", "Espresso", "Sabrina Carpenter", "Espresso"), ("4w2GLmK2wnioVnb5CPQeex", "360", "Charli xcx", "BRAT"), ("4ZtFanR9U6ndgddUvNcjcG", "good 4 u", "Olivia Rodrigo", "SOUR"), ("6dOtVTDdiauQNBQEDOtlAB", "BIRDS OF A FEATHER", "Billie Eilish", "HIT ME HARD AND SOFT"), ("", "晴天", "周杰伦", "叶惠美"), ("", "这首歌不存在啊啊", "没有这个人啊啊", "")]
+        let L = [("4ZtFanR9U6ndgddUvNcjcG", "the cure", "Olivia Rodrigo", "the cure"), ("2qSkIjg1o9h3YT9RAgYN75", "Espresso", "Sabrina Carpenter", "Espresso"), ("4w2GLmK2wnioVnb5CPQeex", "360", "Charli xcx", "BRAT"), ("4ZtFanR9U6ndgddUvNcjcG", "good 4 u", "Olivia Rodrigo", "SOUR"), ("6dOtVTDdiauQNBQEDOtlAB", "BIRDS OF A FEATHER", "Billie Eilish", "HIT ME HARD AND SOFT"), ("", "晴天", "周杰伦", "叶惠美"), ("", "爱很简单", "陶喆", "David Tao"), ("", "普通朋友", "陶喆", "I'm OK"), ("", "地下铁", "萧亚轩", "第5大道"), ("", "红豆", "王菲", "唱游"), ("", "爱情", "莫文蔚", "我要说"), ("", "这首歌不存在啊啊", "没有这个人啊啊", "")]
         for (i, x) in L.enumerated() {
             let s = Song(id: x.0.isEmpty ? "\(i)" : "spotify:track:" + x.0, name: x.1, artist: x.2, album: x.3); async let l = App.lyrics(s), a = App.art(s, nil), f = App.face(s); let (t, art, img) = await (l, a, f)
             await dress(s, art); await js("card", s.name, s.artist, img ?? art ?? ""); await js("layout", i == 1 ? "top" : "left"); await js("song", t ?? ""); let n = await js("count") as? Int ?? 0
